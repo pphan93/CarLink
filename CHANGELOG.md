@@ -4,6 +4,11 @@ CarLink's releases, newest first. Versions follow `major.minor.patch`; each one 
 [GitHub](https://github.com/pphan93/CarLink/releases) with its APK. The text under each version
 is what the in-app update popup shows.
 
+## [Unreleased]
+
+- Diagnostics › Share log now carries the last day of CarPlay engine logs, every run of it, instead of
+  only the newest 400 lines: a failed wireless try is still in the log after a long session that followed.
+
 ## [1.0.27] - 2026-11-26
 
 From upstream CarLink 1.0.18:
