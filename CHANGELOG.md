@@ -4,7 +4,7 @@ CarLink's releases, newest first. Versions follow `major.minor.patch`; each one 
 [GitHub](https://github.com/pphan93/CarLink/releases) with its APK. The text under each version
 is what the in-app update popup shows.
 
-## [Unreleased]
+## [1.0.29] - 2026-12-04
 
 - Wireless CarPlay through the stereo's own Bluetooth module (experimental): when the module does not
   bring the iPhone's CarPlay link up, the next try switches the module's Bluetooth off and on by itself
