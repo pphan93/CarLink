@@ -4,6 +4,13 @@ CarLink's releases, newest first. Versions follow `major.minor.patch`; each one 
 [GitHub](https://github.com/pphan93/CarLink/releases) with its APK. The text under each version
 is what the in-app update popup shows.
 
+## [Unreleased]
+
+- Wireless CarPlay through the stereo's own Bluetooth module (experimental): when the module does not
+  bring the iPhone's CarPlay link up, the next try switches the module's Bluetooth off and on by itself
+  (at most once every 10 minutes), the fix that needed a stereo restart before. The CarPlay log now
+  records what the module reports about the iPhone.
+
 ## [1.0.28] - 2026-11-29
 
 - Diagnostics › Share log now carries the last day of CarPlay engine logs, every run of it, instead of

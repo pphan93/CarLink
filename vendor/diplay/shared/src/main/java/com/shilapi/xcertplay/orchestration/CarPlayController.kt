@@ -1485,6 +1485,7 @@ class CarPlayController(
             // CarLink: on a stereo whose Bluetooth is an external module, the module carries the
             // iPhone's iAP2 link (ModuleIap2Route); Android's radio is not used.
             val module = if (ModuleIap2Route.enabled) {
+                ModuleIap2Route.log = { debugLog(it) } // CarLink: what the module reports, in this session's log
                 ModuleIap2Route.open().also { moduleIap2Link = it }
             } else null
             // Wireless CarPlay begins over Bluetooth: a radio that is off is found before the Wi-Fi is changed.

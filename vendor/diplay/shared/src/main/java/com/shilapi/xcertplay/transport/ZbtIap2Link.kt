@@ -59,6 +59,10 @@ object ModuleIap2Route {
     /** The iPhone the module last reported connected (address with colons, name), for the host's phone list. */
     @Volatile
     var lastPhone: Pair<String, String?>? = null
+
+    /** Where the module link writes what the module reports; the engine points it at its session log. */
+    @Volatile
+    var log: (String) -> Unit = {}
 }
 
 /** One session's iAP2 link through the stereo's Bluetooth module, whichever module it is. */
@@ -110,11 +114,24 @@ internal class ZbtIap2Link private constructor(private val socket: Socket) : Mod
         if (!answered.await(ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
             throw IOException("the stereo's Bluetooth module did not answer; another app may be using it")
         }
+        // 2026-12-04: the module answered but never reported the iPhone through 13 attempts, though
+        // the iPhone showed it connected (calls and audio); only a stereo restart cleared it before.
+        // After an attempt like that, the next one switches the module's Bluetooth off and on first.
+        if (shouldCycleBluetooth(System.currentTimeMillis()) && !phonePresent.await(1_000, TimeUnit.MILLISECONDS)) {
+            cycledAtMs = System.currentTimeMillis()
+            ModuleIap2Route.log("Bluetooth module: no iPhone in the last attempt; switching the module's Bluetooth off and on")
+            runCatching { sendReconnect(btEnable = 0) }
+            Thread.sleep(bluetoothOffMillis)
+            runCatching { sendReconnect() }
+        }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         var rewakes = 0
         while (true) {
             val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-            if (left <= 0) return false
+            if (left <= 0) {
+                if (!closed) missedPhoneAtMs = System.currentTimeMillis()
+                return false
+            }
             val slice = if (rewakes < MAX_REWAKES) minOf(left, rewakeMillis) else left
             if (phonePresent.await(slice, TimeUnit.MILLISECONDS)) break
             // A phone that ignored the first request was otherwise asked again only by a whole retry.
@@ -124,6 +141,7 @@ internal class ZbtIap2Link private constructor(private val socket: Socket) : Mod
             }
         }
         if (closed) throw IOException("the module daemon closed the CarPlay channel")
+        missedPhoneAtMs = 0L
         return true
     }
 
@@ -175,8 +193,9 @@ internal class ZbtIap2Link private constructor(private val socket: Socket) : Mod
         out.flush()
     }
 
-    private fun sendReconnect() = send(REQUEST_RECONN,
-        varintField(1, REQUEST_RECONN) + varintField(2, 1) + varintField(3, ModuleIap2Route.ENABLE_TYPE_CARPLAY))
+    /** `RequestReconn`; [btEnable] 0 switches the module's Bluetooth off, 1 on (DiAuto read the daemon's handler). */
+    private fun sendReconnect(btEnable: Int = 1) = send(REQUEST_RECONN,
+        varintField(1, REQUEST_RECONN) + varintField(2, btEnable) + varintField(3, ModuleIap2Route.ENABLE_TYPE_CARPLAY))
 
     private fun readLoop() {
         try {
@@ -195,7 +214,14 @@ internal class ZbtIap2Link private constructor(private val socket: Socket) : Mod
                         parse(body)?.strings?.get(4)?.let { moduleMac = it }
                         answered.countDown()
                     }
+                    LINK_INFO -> parse(body)?.let { fields ->
+                        ModuleIap2Route.log("Bluetooth module LinkInfo phone_type=${fields.varints[2] ?: 0} " +
+                            "is_connect=${fields.varints[3] ?: 0} is_pair=${fields.varints[4] ?: 0}")
+                    }
                     LINK_INFO2 -> parse(body)?.let { fields ->
+                        ModuleIap2Route.log("Bluetooth module LinkInfo2 phone_type=${fields.varints[2] ?: 0} " +
+                            "is_connect=${fields.varints[3] ?: 0} is_pair=${fields.varints[4] ?: 0} " +
+                            "phone_named=${!fields.strings[8].isNullOrEmpty()}")
                         fields.strings[7]?.takeIf { it.isNotEmpty() }?.let { phoneMac = it }
                         fields.strings[8]?.takeIf { it.isNotEmpty() }?.let { phoneName = it }
                         // Only an iPhone link counts: the same module also reports Android phones (phone_type 1, AA).
@@ -229,6 +255,7 @@ internal class ZbtIap2Link private constructor(private val socket: Socket) : Mod
         const val REQUEST_INIT = 0x101
         const val INIT_INFO = 0x102
         const val RFCOMM_DATA = 0x105
+        const val LINK_INFO = 0x104
         const val LINK_INFO2 = 0x10C
         const val REQUEST_RECONN = 0x114
         private const val MAX_CHUNK = 960
@@ -240,6 +267,20 @@ internal class ZbtIap2Link private constructor(private val socket: Socket) : Mod
         const val MAX_REWAKES = 3
         /** LinkInfo phone_type of an Android Auto phone (DiAuto ZbtPolicies.PHONE_TYPE_ANDROID_AUTO). */
         const val PHONE_TYPE_ANDROID_AUTO = 1L
+
+        /** When an attempt last ended with no iPhone from the module (0: the last one found it). */
+        @Volatile internal var missedPhoneAtMs = 0L
+        /** When the module's Bluetooth was last switched off and on. */
+        @Volatile internal var cycledAtMs = 0L
+        /** How long the module's Bluetooth stays off; a var for tests. */
+        @Volatile internal var bluetoothOffMillis = 3_000L
+        /** Only right after a missed attempt (the retry comes 2 s later), and at most once per 10 minutes. */
+        private const val CYCLE_AFTER_MISS_MILLIS = 120_000L
+        private const val CYCLE_GAP_MILLIS = 600_000L
+
+        internal fun shouldCycleBluetooth(nowMs: Long): Boolean =
+            missedPhoneAtMs != 0L && nowMs - missedPhoneAtMs < CYCLE_AFTER_MISS_MILLIS &&
+                nowMs - cycledAtMs >= CYCLE_GAP_MILLIS
 
         /** Opens the daemon channel for CarPlay and asks the module to reach the phone. */
         fun open(host: String = ModuleIap2Route.HOST, port: Int = ModuleIap2Route.PORT): ZbtIap2Link {
